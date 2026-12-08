@@ -1,0 +1,112 @@
+html.winv-clock-root,
+html.winv-clock-root body,
+html.winv-clock-root #root {
+  background: transparent !important;
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* 顶部一行：城市（左）· 日期（右）；下面大号时间 */
+.winv-clock-card {
+  --fg: #fff;
+  position: relative;
+  --fg-2: rgb(255 255 255 / 0.66);
+
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 100vh;
+  width: 100vw;
+  padding: 0 18px;
+  border-radius: 14px;
+  color: var(--fg);
+  font-family: "Inter Variable", "Segoe UI Variable Display", "Segoe UI", sans-serif;
+  font-feature-settings: "tnum", "cv11";
+  -webkit-font-smoothing: antialiased;
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+  overflow: hidden;
+}
+
+.winv-clock-top {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.winv-clock-city {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.winv-clock-date {
+  flex: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg-2);
+}
+
+.winv-clock-time {
+  font-size: 46px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.035em;
+}
+
+/* 深色玻璃 */
+.theme-dark {
+  border: 1px solid rgb(255 255 255 / 0.12);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1);
+}
+
+/* 浅色玻璃 */
+.theme-light {
+  --fg: #121722;
+  --fg-2: rgb(18 23 34 / 0.56);
+
+  border: 1px solid rgb(255 255 255 / 0.7);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.6);
+}
+
+/* 极简：几乎无底板，细体大字 + 柔和阴影 */
+.theme-minimal {
+  --fg-2: rgb(255 255 255 / 0.82);
+
+  text-shadow:
+    0 1px 2px rgb(0 0 0 / 0.18),
+    0 2px 14px rgb(0 0 0 / 0.22);
+
+  .winv-clock-time {
+    font-size: 52px;
+    font-weight: 300;
+    letter-spacing: -0.03em;
+  }
+}
+
+/* 调整位置模式 */
+.winv-clock-card.is-editing {
+  cursor: move;
+  background: rgb(0 0 0 / 0.28) !important;
+  outline: 2px dashed rgb(255 255 255 / 0.9);
+  outline-offset: -3px;
+}
+
+.winv-clock-done {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  padding: 1px 8px;
+  font: 600 11px "Inter Variable", "Microsoft YaHei", sans-serif;
+  color: #121722;
+  text-shadow: none;
+  cursor: pointer;
+  background: #fff;
+  border: 0;
+  border-radius: 999px;
+}
