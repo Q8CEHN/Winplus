@@ -929,6 +929,7 @@ export const preferenceTabs: PreferenceTab[] = [
     id: "general",
     sections: [
       pickSettings("globalShortcuts", ["shortcuts.openClipboard"]),
+      pickSettings("search", ["search.defaultFocus"]),
       pickSettings("control", ["control.autoStart"]),
       {
         ...pickSettings("history", ["history.retention"]),

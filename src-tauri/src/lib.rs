@@ -223,6 +223,7 @@ pub fn run() {
                 log::error!("settings initialization failed: {err:?}");
                 err
             })?;
+            let settings = enable_search_focus_once(&handle, settings);
 
             // 安全：界面只允许通过 asset 协议读取程序自己的资源目录（图片、应用图标），
             // 不再放开整台电脑（配置里的静态范围已清空）。
@@ -383,4 +384,31 @@ fn show_default_foreground_window(app_handle: &tauri::AppHandle) -> core::Result
     }
 
     window::show_window(app_handle, window::PREFERENCE_WINDOW_LABEL)
+}
+
+/// 一次性把「打开剪贴板时聚焦搜索框」打开（旧版本默认关闭并写进了设置文件）。
+/// 之后用户在设置里关掉也不会再被改回来。
+fn enable_search_focus_once(handle: &tauri::AppHandle, current: settings::Settings) -> settings::Settings {
+    let marker = core::paths::portable_root()
+        .join("data")
+        .join("state")
+        .join("search-focus-enabled");
+    if marker.exists() {
+        return current;
+    }
+    let store = handle.state::<settings::SettingsStore>();
+    let next = match store.update(serde_json::json!({
+        "clipboard": { "search": { "defaultFocus": true } }
+    })) {
+        Ok(next) => next,
+        Err(err) => {
+            log::warn!("enable search focus failed: {err:?}");
+            return current;
+        }
+    };
+    if let Some(parent) = marker.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&marker, b"1");
+    next
 }

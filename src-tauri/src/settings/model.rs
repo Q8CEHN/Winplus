@@ -674,7 +674,7 @@ pub struct Search {
 impl Default for Search {
     fn default() -> Self {
         Self {
-            default_focus: false,
+            default_focus: true,
             clear_on_hide: true,
         }
     }

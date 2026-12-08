@@ -163,11 +163,6 @@ const Header: FC = () => {
     handleWindowVisibility,
   );
 
-  // 窗口显示时直接打字：Rust 钩子吞下按键后通知这里聚焦搜索框，再把按键补发进来。
-  useTauriListen(TAURI_EVENT.CLIPBOARD_TYPE_TO_SEARCH, () => {
-    focusSearch();
-  });
-
   const moreMenuItems: DropdownMenuItems = [
     {
       extra: PREFERENCE_SHORTCUT,
