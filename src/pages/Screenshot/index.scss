@@ -1,0 +1,165 @@
+html.winv-shot-root,
+html.winv-shot-root body,
+html.winv-shot-root #root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent !important;
+  user-select: none;
+}
+
+.winv-shot {
+  position: fixed;
+  inset: 0;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+
+  canvas {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+  }
+}
+
+.winv-shot-text {
+  position: absolute;
+  min-width: 60px;
+  margin: 0;
+  padding: 2px 4px;
+  overflow: hidden;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+  line-height: 1.3;
+  white-space: pre;
+  resize: none;
+  field-sizing: content;
+  background: transparent;
+  border: 1px dashed rgb(255 255 255 / 0.85);
+  outline: 1px dashed rgb(0 0 0 / 0.45);
+  transform: translate(-5px, -3px);
+}
+
+.winv-shot-bar {
+  position: absolute;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-end;
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    color: #333;
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    border-radius: 5px;
+
+    &:hover:not(:disabled) {
+      background: #f0f0f0;
+    }
+
+    &:disabled {
+      color: #c4c4c4;
+      cursor: default;
+    }
+  }
+
+  .sep {
+    width: 1px;
+    height: 18px;
+    margin: 0 4px;
+    background: #e3e3e3;
+  }
+}
+
+.winv-shot-tools,
+.winv-shot-options {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  padding: 4px 6px;
+  background: #fff;
+  border-radius: 7px;
+  box-shadow:
+    0 6px 20px rgb(0 0 0 / 0.28),
+    0 0 0 1px rgb(0 0 0 / 0.06);
+}
+
+.winv-shot-tools {
+  button {
+    width: 32px;
+    height: 32px;
+
+    i {
+      width: 18px;
+      height: 18px;
+    }
+
+    &.active {
+      color: #07c160;
+      background: #e8f8ef;
+    }
+  }
+
+  .cancel {
+    color: #f5222d;
+  }
+
+  .done {
+    gap: 4px;
+    width: auto;
+    padding: 0 10px 0 8px;
+    margin-left: 2px;
+    font-size: 13px;
+    color: #07c160;
+
+    &:hover:not(:disabled) {
+      background: #e8f8ef;
+    }
+  }
+}
+
+.winv-shot-options {
+  button {
+    width: 26px;
+    height: 26px;
+  }
+
+  .size span {
+    display: block;
+    background: #9a9a9a;
+    border-radius: 50%;
+  }
+
+  .size.active span {
+    background: #07c160;
+  }
+
+  .color span {
+    display: block;
+    width: 16px;
+    height: 16px;
+    border: 1px solid rgb(0 0 0 / 0.15);
+    border-radius: 3px;
+  }
+
+  .color.active {
+    box-shadow: inset 0 0 0 2px #07c160;
+  }
+}
+
+.winv-shot-tip {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  padding: 6px 14px;
+  font-size: 13px;
+  color: #fff;
+  pointer-events: none;
+  background: rgb(0 0 0 / 0.6);
+  border-radius: 14px;
+  transform: translateX(-50%);
+}
