@@ -256,7 +256,7 @@ pub fn build_clipboard_preview_window(app: &AppHandle) -> Result<()> {
         WebviewUrl::App("index.html/#/preview".into()),
     )
     .data_directory(crate::core::paths::webview_data_dir())
-    .title("EcoPaste Preview")
+    .title("Winplus Preview")
     .inner_size(1.0, 1.0)
     .resizable(false)
     .maximizable(false)

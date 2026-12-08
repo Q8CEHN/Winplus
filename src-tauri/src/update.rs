@@ -29,7 +29,6 @@ pub struct UpdateMetadata {
 #[derive(Clone, Copy)]
 pub enum CheckMode {
     Manual,
-    Auto,
 }
 
 fn disabled() -> AppError {

@@ -318,7 +318,7 @@ pub fn build_update_window(app_handle: &AppHandle) -> Result<()> {
         WebviewUrl::App("index.html/#/update".into()),
     )
     .data_directory(crate::core::paths::webview_data_dir())
-    .title("EcoPaste Update")
+    .title("Winplus Update")
     .inner_size(520.0, 230.0)
     .min_inner_size(520.0, 230.0)
     .center()
@@ -358,7 +358,7 @@ pub fn build_onboarding_window(app_handle: &AppHandle) -> Result<()> {
         WebviewUrl::App("index.html/#/onboarding".into()),
     )
     .data_directory(crate::core::paths::webview_data_dir())
-    .title("EcoPaste Onboarding")
+    .title("Winplus Onboarding")
     .inner_size(900.0, 600.0)
     .center()
     .resizable(false)

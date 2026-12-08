@@ -2,7 +2,7 @@
 //!
 //! 每次真实复制（不含本程序自身的粘贴写回）都追加到 `<exe 目录>\历史记录\YYYY-MM-DD.html`，
 //! 日期按香港时间（UTC+8，无夏令时）划分，一天一个文件。文件是自包含的 HTML：
-//! 文本/代码原样保留，图片以内嵌 base64 显示，用浏览器直接打开即可查看。
+//! 文本/代码原样保留，图片以缩小后的 JPEG 内嵌显示（附原图链接），用浏览器直接打开即可查看。
 //! 保留天数跟随设置里的「保留周期」，超过的日期文件会被删除。
 
 use std::fs::{self, OpenOptions};
@@ -17,6 +17,11 @@ use crate::settings::{Retention, RetentionUnit};
 
 /// 图片文件超过这个大小就只记路径，不内嵌，避免单日文件过大。
 const MAX_EMBED_FILE_BYTES: u64 = 20 * 1024 * 1024;
+/// 内嵌预览图的最长边（像素）。整屏截图缩到这个尺寸后文字仍可读。
+const PREVIEW_MAX_SIDE: u32 = 1600;
+/// 小于这个字节数、且尺寸不超限的图片直接原样内嵌，不再转码。
+const PREVIEW_KEEP_ORIGINAL_BYTES: usize = 120 * 1024;
+const PREVIEW_JPEG_QUALITY: u8 = 80;
 
 /// 历史记录目录：exe 同级的「历史记录」文件夹。
 pub fn history_dir() -> PathBuf {
@@ -50,9 +55,60 @@ fn last_hash_file() -> PathBuf {
         .join("history-last-hash")
 }
 
-/// 追加一次复制到当天文件；失败只记日志，不影响正常入库。
+struct Job {
+    payload: ClipboardPayload,
+    source_app: Option<String>,
+    retention: Retention,
+    content_hash: String,
+    skip_if_same_as_last: bool,
+}
+
+/// 追加一次复制到当天文件；交给后台单线程按顺序写，不阻塞剪贴板监听（大图缩图约需 0.1 秒）。
 /// `skip_if_same_as_last` 用于启动补记：与上一次写入的内容相同时不再重复写。
 pub fn append(
+    payload: &ClipboardPayload,
+    source_app: Option<&str>,
+    retention: &Retention,
+    content_hash: &str,
+    skip_if_same_as_last: bool,
+) {
+    static SENDER: std::sync::OnceLock<std::sync::Mutex<std::sync::mpsc::Sender<Job>>> =
+        std::sync::OnceLock::new();
+    let sender = SENDER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name("history-log".into())
+            .spawn(move || {
+                for job in rx {
+                    append_sync(
+                        &job.payload,
+                        job.source_app.as_deref(),
+                        &job.retention,
+                        &job.content_hash,
+                        job.skip_if_same_as_last,
+                    );
+                }
+            })
+            .expect("spawn history-log thread");
+        std::sync::Mutex::new(tx)
+    });
+    let job = Job {
+        payload: payload.clone(),
+        source_app: source_app.map(str::to_owned),
+        retention: retention.clone(),
+        content_hash: content_hash.to_owned(),
+        skip_if_same_as_last,
+    };
+    let sent = sender
+        .lock()
+        .map(|tx| tx.send(job).is_ok())
+        .unwrap_or(false);
+    if !sent {
+        log::warn!("history log: worker unavailable, entry skipped");
+    }
+}
+
+fn append_sync(
     payload: &ClipboardPayload,
     source_app: Option<&str>,
     retention: &Retention,
@@ -123,14 +179,20 @@ fn render_body(payload: &ClipboardPayload) -> Option<(&'static str, String)> {
             Some(("文本", format!("<pre>{}</pre>", escape_html(&text.text))))
         }
         ClipboardPayload::Image(image) => {
-            let encoded = base64::engine::general_purpose::STANDARD.encode(&image.bytes);
+            let img = preview_img_tag(&image.bytes, "image/png", image.width.max(image.height))?;
+            // 原图存在 data 里，文件名是内容哈希；默认数据目录下可用相对路径直接打开。
+            let hash = blake3::hash(&image.bytes).to_hex().to_string();
+            let original = format!(
+                "../data/resources/clipboard-images/origin/{}/{}.png",
+                &hash[..2],
+                hash
+            );
             Some((
                 "图片",
                 format!(
-                    "<div class=\"dim\">{w} × {h}</div><img src=\"data:image/png;base64,{data}\">",
+                    "<div class=\"dim\">{w} × {h} · <a href=\"{original}\" target=\"_blank\">原图</a></div>{img}",
                     w = image.width,
                     h = image.height,
-                    data = encoded,
                 ),
             ))
         }
@@ -168,8 +230,51 @@ fn embed_image_file(path: &Path) -> Option<String> {
         _ => return None,
     };
     let bytes = fs::read(path).ok()?;
+    preview_img_tag(&bytes, mime, u32::MAX)
+}
+
+/// 生成内嵌 `<img>`：小图原样内嵌；大图缩到 [`PREVIEW_MAX_SIDE`] 并转 JPEG（透明处垫白底），
+/// 让单日历史文件保持在可控大小。无法解码的格式（如 gif/webp）原样内嵌。
+fn preview_img_tag(bytes: &[u8], mime: &str, longest_side_hint: u32) -> Option<String> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let small_enough =
+        bytes.len() <= PREVIEW_KEEP_ORIGINAL_BYTES && longest_side_hint <= PREVIEW_MAX_SIDE;
+    if !small_enough {
+        if let Some(jpeg) = shrink_to_jpeg(bytes) {
+            let encoded = base64::engine::general_purpose::STANDARD.encode(jpeg);
+            return Some(format!("<img src=\"data:image/jpeg;base64,{encoded}\">"));
+        }
+    }
     let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
     Some(format!("<img src=\"data:{mime};base64,{encoded}\">"))
+}
+
+fn shrink_to_jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
+    let decoded = image::load_from_memory(bytes).ok()?;
+    let (w, h) = (decoded.width(), decoded.height());
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let scaled = if w.max(h) > PREVIEW_MAX_SIDE {
+        decoded.thumbnail(PREVIEW_MAX_SIDE, PREVIEW_MAX_SIDE)
+    } else {
+        decoded
+    };
+    let rgba = scaled.to_rgba8();
+    let mut rgb = image::RgbImage::new(rgba.width(), rgba.height());
+    for (dst, src) in rgb.pixels_mut().zip(rgba.pixels()) {
+        let a = u16::from(src[3]);
+        for c in 0..3 {
+            dst[c] = ((u16::from(src[c]) * a + 255 * (255 - a)) / 255) as u8;
+        }
+    }
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, PREVIEW_JPEG_QUALITY)
+        .encode_image(&rgb)
+        .ok()?;
+    Some(out)
 }
 
 fn render_header(date: &str) -> String {

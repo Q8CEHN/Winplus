@@ -30,7 +30,6 @@ struct Arrangement {
     wa_x: f64,
     wa_y: f64,
     wa_w: f64,
-    wa_h: f64,
     /// 手动拖动过的卡片位置（逻辑像素）。
     fixed: Vec<Option<(f64, f64)>>,
     widths: std::collections::HashMap<String, f64>,
@@ -284,7 +283,6 @@ pub fn apply(app: &AppHandle, cfg: &DesktopClock) {
         wa_x,
         wa_y,
         wa_w,
-        wa_h,
         // 手动位置限制在主屏工作区内，换分辨率后不会跑到屏幕外。
         fixed: cities
             .iter()

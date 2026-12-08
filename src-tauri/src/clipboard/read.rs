@@ -135,23 +135,58 @@ impl ClipboardReader {
             // 拿到了 PNG 格式字节但解析不出尺寸（异常/截断）：落到下方回退，由库重新解码。
         }
 
-        let image = self.ctx.get_image().map_err(clip_err)?;
-        let (width, height) = image.get_size();
-        if width == 0 || height == 0 {
-            return Ok(None);
+        let library = self.ctx.get_image().and_then(|image| {
+            let (width, height) = image.get_size();
+            let bytes = image.to_png()?.get_bytes().to_vec();
+            Ok((bytes, width, height))
+        });
+        match library {
+            Ok((bytes, width, height)) => {
+                if width == 0 || height == 0 || bytes.is_empty() {
+                    return Ok(None);
+                }
+                Ok(Some(ImagePayload {
+                    bytes,
+                    width,
+                    height,
+                }))
+            }
+            Err(err) => {
+                // 库解码失败（常见 "failed to fill whole buffer"）：直接读 DIB 原始数据自己解码兜底。
+                if let Some(payload) = read_dib_fallback() {
+                    log::info!(
+                        "clipboard image: library decode failed ({err}), recovered via DIB fallback {}x{}",
+                        payload.width,
+                        payload.height
+                    );
+                    return Ok(Some(payload));
+                }
+                Err(clip_err(err))
+            }
         }
-
-        let bytes = image.to_png().map_err(clip_err)?.get_bytes().to_vec();
-        if bytes.is_empty() {
-            return Ok(None);
-        }
-
-        Ok(Some(ImagePayload {
-            bytes,
-            width,
-            height,
-        }))
     }
+}
+
+/// 读取 CF_DIBV5 / CF_DIB 原始数据并用宽松解码器转成 PNG。
+#[cfg(target_os = "windows")]
+fn read_dib_fallback() -> Option<ImagePayload> {
+    for raw in super::dib::read_clipboard_formats() {
+        if let Some(image) = super::dib::decode(&raw) {
+            if let Some(bytes) = super::dib::to_png(&image) {
+                return Some(ImagePayload {
+                    bytes,
+                    width: image.width,
+                    height: image.height,
+                });
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "windows"))]
+fn read_dib_fallback() -> Option<ImagePayload> {
+    None
 }
 
 /// 平台剪贴板里 PNG 的原始格式标识符，用于 `get_buffer` 直取原始字节。

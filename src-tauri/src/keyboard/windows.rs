@@ -8,13 +8,129 @@ use tauri::{AppHandle, Emitter};
 use winapi::shared::minwindef::{LPARAM, LRESULT, UINT, WPARAM};
 use winapi::um::processthreadsapi::GetCurrentThreadId;
 use winapi::um::winuser::{
-    CallNextHookEx, GetAsyncKeyState, GetMessageW, PostThreadMessageW, SetWindowsHookExW,
-    UnhookWindowsHookEx, KBDLLHOOKSTRUCT, MSG, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE,
-    VK_LCONTROL, VK_LEFT, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
-    WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    CallNextHookEx, GetAsyncKeyState, GetForegroundWindow, GetMessageW, PostThreadMessageW,
+    SendInput, SetWindowsHookExW, UnhookWindowsHookEx, INPUT, INPUT_KEYBOARD, KBDLLHOOKSTRUCT,
+    KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, LLKHF_EXTENDED, MSG, VK_BACK, VK_CONTROL,
+    VK_DELETE, VK_DOWN, VK_ESCAPE, VK_LCONTROL, VK_LEFT, VK_LWIN, VK_MENU, VK_RCONTROL,
+    VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP, WH_KEYBOARD_LL, WM_KEYDOWN,
+    WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 use super::NAV_EVENT;
+
+/// 剪贴板窗口显示时直接打字：前端收到此事件后聚焦搜索框。
+const TYPE_TO_SEARCH_EVENT: &str = "clipboard://type-to-search";
+/// 本模块补发按键时打的标记，钩子见到后直接放行，避免自己拦自己。
+const INJECT_TAG: usize = 0x5749_4E50;
+
+/// 打字转搜索的过渡状态：是否正在切换焦点 + 切换期间按下的键（vk, scan, extended）。
+struct TypeToSearch {
+    active: bool,
+    keys: Vec<(u16, u16, bool)>,
+}
+
+fn type_to_search() -> &'static Mutex<TypeToSearch> {
+    static STATE: OnceLock<Mutex<TypeToSearch>> = OnceLock::new();
+    STATE.get_or_init(|| {
+        Mutex::new(TypeToSearch {
+            active: false,
+            keys: Vec::new(),
+        })
+    })
+}
+
+/// 可打印字符键：字母、数字、小键盘数字与运算符、标点（空格留给预览）。
+fn is_printable_key(vk: u32) -> bool {
+    matches!(vk, 0x30..=0x39 | 0x41..=0x5A | 0x60..=0x6F | 0xBA..=0xC0 | 0xDB..=0xDF | 0xE2)
+}
+
+fn key_down(vk: i32) -> bool {
+    unsafe { (GetAsyncKeyState(vk) as u16) & 0x8000 != 0 }
+}
+
+/// 聚焦搜索框后把切换期间按下的键原样补发，交给已获得焦点的搜索框（含输入法）处理。
+fn run_type_to_search() {
+    let Some(app) = APP_HANDLE.get() else {
+        let mut state = type_to_search().lock().expect("type to search poisoned");
+        state.active = false;
+        state.keys.clear();
+        return;
+    };
+
+    let clipboard_hwnd = {
+        use tauri::Manager;
+        app.get_webview_window(crate::window::CLIPBOARD_WINDOW_LABEL)
+            .and_then(|window| window.hwnd().ok())
+            .map(|hwnd| hwnd.0 as isize)
+    };
+
+    if let Err(err) = app.emit(TYPE_TO_SEARCH_EVENT, ()) {
+        log::warn!("emit type-to-search failed: {err:?}");
+    }
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(800);
+    let focused = loop {
+        let foreground = unsafe { GetForegroundWindow() } as isize;
+        if clipboard_hwnd.is_some_and(|hwnd| hwnd == foreground) {
+            break true;
+        }
+        if std::time::Instant::now() >= deadline {
+            break false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    // 给 WebView 一点时间把键盘焦点落到输入框上。
+    std::thread::sleep(std::time::Duration::from_millis(40));
+
+    let keys = {
+        let mut state = type_to_search().lock().expect("type to search poisoned");
+        state.active = false;
+        std::mem::take(&mut state.keys)
+    };
+
+    if !focused {
+        log::warn!("type-to-search: clipboard window did not take focus; dropped {} key(s)", keys.len());
+        return;
+    }
+
+    let mut inputs: Vec<INPUT> = Vec::with_capacity(keys.len() * 2);
+    for (vk, scan, extended) in keys {
+        for up in [false, true] {
+            let mut input: INPUT = unsafe { std::mem::zeroed() };
+            input.type_ = INPUT_KEYBOARD;
+            let mut flags = 0;
+            if extended {
+                flags |= KEYEVENTF_EXTENDEDKEY;
+            }
+            if up {
+                flags |= KEYEVENTF_KEYUP;
+            }
+            unsafe {
+                *input.u.ki_mut() = KEYBDINPUT {
+                    wVk: vk,
+                    wScan: scan,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: INJECT_TAG,
+                };
+            }
+            inputs.push(input);
+        }
+    }
+    if inputs.is_empty() {
+        return;
+    }
+    let sent = unsafe {
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_mut_ptr(),
+            std::mem::size_of::<INPUT>() as i32,
+        )
+    };
+    if sent as usize != inputs.len() {
+        log::warn!("type-to-search: SendInput injected {sent}/{}", inputs.len());
+    }
+}
 
 static NAV_ENABLED: AtomicBool = AtomicBool::new(false);
 static HOOK_THREAD_ID: Mutex<Option<u32>> = Mutex::new(None);
@@ -134,6 +250,9 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
     }
 
     let kbd = &*(lparam as *const KBDLLHOOKSTRUCT);
+    if kbd.dwExtraInfo == INJECT_TAG {
+        return CallNextHookEx(null_mut(), code, wparam, lparam);
+    }
     let vk = kbd.vkCode;
     let msg = wparam as UINT;
     let ctrl_down = (GetAsyncKeyState(VK_CONTROL) as u16) & 0x8000 != 0;
@@ -162,6 +281,35 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
 
         // Ctrl 状态只用于前端展示与组合键识别，不在此处吞键，避免影响系统行为。
         return CallNextHookEx(null_mut(), code, wparam, lparam);
+    }
+
+    // 直接打字 → 转给搜索框：吞掉这个键，聚焦搜索框后再补发。
+    if msg == WM_KEYDOWN
+        && is_printable_key(vk)
+        && !ctrl_down
+        && !key_down(VK_MENU)
+        && !key_down(VK_LWIN)
+        && !key_down(VK_RWIN)
+    {
+        let start = {
+            let mut state = type_to_search().lock().expect("type to search poisoned");
+            state.keys.push((
+                vk as u16,
+                kbd.scanCode as u16,
+                kbd.flags & LLKHF_EXTENDED != 0,
+            ));
+            let start = !state.active;
+            state.active = true;
+            start
+        };
+        consumed_keys()
+            .lock()
+            .expect("consumed keys poisoned")
+            .insert(vk);
+        if start {
+            std::thread::spawn(run_type_to_search);
+        }
+        return 1;
     }
 
     let nav_key = nav_key(vk);

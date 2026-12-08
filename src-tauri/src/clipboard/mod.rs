@@ -2,6 +2,7 @@ mod app_store;
 mod apps_registry;
 mod cleanup;
 mod detect;
+mod dib;
 mod file_icon_store;
 mod guard;
 pub mod history_log;
