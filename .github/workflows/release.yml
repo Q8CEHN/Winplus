@@ -1,5 +1,6 @@
 # Winplus 自动发布：推到 main 后，若 package.json 里的版本号还没有对应的 Release，
-# 就在 Windows 上编译并发布 Winplus.exe + latest.json（设置页「检查更新」读取它）。
+# 就在 Windows 上编译并发布 Winplus.exe + latest.json（设置页「检查更新」读取它）
+# + Winplus.zip（新电脑用的便携包，解压即用）。
 # 只用 GitHub 自带的 GITHUB_TOKEN，不需要任何额外密钥。
 name: Release
 
@@ -93,6 +94,24 @@ jobs:
             fs.writeFileSync("release/latest.json", JSON.stringify(manifest, null, 2));
             console.log(manifest);
           '
+          # 便携包：文件名按 UTF-8 标记写入，Windows 解压中文名不乱码
+          python - <<'PY'
+          import os, zipfile
+          items = [
+              ("release/Winplus.exe", "Winplus.exe"),
+              ("LICENSE", "LICENSE.txt"),
+              ("src-tauri/assets/tray.ico", "assets/tray.ico"),
+          ]
+          items += [(os.path.join("portable", n), n) for n in sorted(os.listdir("portable"))]
+          with zipfile.ZipFile("release/Winplus.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+              z.writestr(zipfile.ZipInfo("Winplus/"), "")
+              z.writestr(zipfile.ZipInfo("Winplus/assets/"), "")
+              for src, name in items:
+                  z.write(src, "Winplus/" + name)
+          with zipfile.ZipFile("release/Winplus.zip") as z:
+              for i in z.infolist():
+                  print(hex(i.flag_bits), i.file_size, i.filename.encode("unicode_escape").decode())
+          PY
 
       - name: Publish release
         if: steps.meta.outputs.exists == 'false'
@@ -101,7 +120,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          gh release create "v$VERSION" release/Winplus.exe release/latest.json \
+          gh release create "v$VERSION" release/Winplus.exe release/Winplus.zip release/latest.json \
             --repo "$GITHUB_REPOSITORY" \
             --title "Winplus $VERSION" \
             --notes-file release/notes.md \

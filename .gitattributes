@@ -17,3 +17,6 @@
 *.png binary
 *.ico binary
 *.icns binary
+
+# 便携版附带文件按原样保存（卸载.bat 是 GBK 编码，CRLF 换行）
+portable/** -text

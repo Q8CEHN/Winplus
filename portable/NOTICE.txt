@@ -1,0 +1,8 @@
+Winplus is a modified version of EcoPaste 1.1.0 (https://github.com/EcoPasteHub/EcoPaste),
+Copyright 2026 ayangweb, licensed under the Apache License 2.0 (see LICENSE.txt).
+Changes: removed features from the UI (groups, favorites, notes, file capture, backup, updater, onboarding),
+simplified the preference window, changed defaults (autostart on, 30-day retention, hourly cleanup),
+store data next to the executable, added daily history files, a watchdog task, a desktop city clock
+and a screenshot tool, renamed the app and replaced its icons.
+Inter font (SIL Open Font License 1.1) is bundled via @fontsource-variable/inter.
+WebView2Loader.dll is redistributed from the Microsoft WebView2 SDK.
