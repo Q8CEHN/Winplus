@@ -1,11 +1,10 @@
 [package]
 name = "EcoPaste"
-version = "1.2.0"
+version = "1.2.1"
 description = "A local-first clipboard manager for macOS and Windows."
 authors = ["ayangweb"]
 license = "Apache-2.0"
-homepage = "https://github.com/EcoPasteHub/EcoPaste"
-repository = "https://github.com/EcoPasteHub/EcoPaste"
+repository = "https://github.com/Q8CEHN/Winplus"
 readme = "../README.md"
 publish = false
 edition = "2021"
