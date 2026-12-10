@@ -20,6 +20,81 @@ pub struct FrontmostApp {
     pub icon_png: Option<Vec<u8>>,
 }
 
+/// 这次剪贴板内容是否来自远程电脑（主控或被控都算）：
+/// 剪贴板所有者进程或当前前台进程是远程桌面 / 远程控制 / 虚拟机客户端时返回命中的进程名。
+/// 命中时整条内容不读取、不入库、不写历史。
+pub fn remote_origin() -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::remote_origin()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
+/// 远程桌面、远程控制、虚拟机相关进程（小写文件名）。这些进程写入的剪贴板内容来自另一台电脑。
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+const REMOTE_PROCESSES: &[&str] = &[
+    // Windows 远程桌面：主控端客户端、被控端剪贴板同步进程、管理工具
+    "mstsc.exe",
+    "msrdc.exe",
+    "msrdcw.exe",
+    "rdpclip.exe",
+    "rdcman.exe",
+    "mremoteng.exe",
+    "royalts.exe",
+    "quickassist.exe",
+    // 国内常用远程控制
+    "todesk.exe",
+    "todesk_service.exe",
+    "todesk_session.exe",
+    "sunloginclient.exe",
+    "sunloginremote.exe",
+    "sunloginservice.exe",
+    "uuremote.exe",
+    // 国际常用远程控制
+    "anydesk.exe",
+    "teamviewer.exe",
+    "teamviewer_desktop.exe",
+    "tv_w32.exe",
+    "tv_x64.exe",
+    "rustdesk.exe",
+    "parsecd.exe",
+    "remoting_host.exe",
+    "remoting_desktop.exe",
+    "strwinclt.exe",
+    "srserver.exe",
+    "srmanager.exe",
+    "ultraviewer_desktop.exe",
+    "ultraviewer_service.exe",
+    // VNC
+    "vncviewer.exe",
+    "tvnviewer.exe",
+    "tvnserver.exe",
+    "winvnc.exe",
+    "vncserver.exe",
+    // 虚拟机（宿主机 ↔ 虚拟机剪贴板共享）
+    "vmconnect.exe",
+    "vmware.exe",
+    "vmware-vmx.exe",
+    "vmtoolsd.exe",
+    "virtualboxvm.exe",
+    "vboxtray.exe",
+    "prl_cc.exe",
+];
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn is_remote_process(exe_path: &str) -> bool {
+    let name = exe_path
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(exe_path)
+        .to_ascii_lowercase();
+    REMOTE_PROCESSES.contains(&name.as_str())
+}
+
 /// 探测当前前台应用。失败不报错，只在 trace 级别记日志（监听回调高频，避免噪声）。
 pub fn detect_frontmost() -> Option<FrontmostApp> {
     #[cfg(target_os = "macos")]
@@ -116,8 +191,28 @@ mod windows {
         })
     }
 
+    pub(super) fn remote_origin() -> Option<String> {
+        use winapi::um::winuser::GetClipboardOwner;
+        let owner = unsafe { exe_path_of_window(GetClipboardOwner()) };
+        let foreground = unsafe { foreground_exe_path() };
+        [owner, foreground]
+            .into_iter()
+            .flatten()
+            .find(|path| super::is_remote_process(path))
+            .map(|path| {
+                Path::new(&path)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&path)
+                    .to_owned()
+            })
+    }
+
     unsafe fn foreground_exe_path() -> Option<String> {
-        let hwnd: HWND = GetForegroundWindow();
+        exe_path_of_window(GetForegroundWindow())
+    }
+
+    unsafe fn exe_path_of_window(hwnd: HWND) -> Option<String> {
         if hwnd.is_null() {
             return None;
         }

@@ -33,3 +33,15 @@ pub async fn skip_update_version(app: AppHandle, version: String) -> Result<AppU
 pub async fn open_update_window(app: AppHandle) -> Result<()> {
     window::show_window(&app, window::UPDATE_WINDOW_LABEL)
 }
+
+/// Winplus 设置页「检查更新」：读取公开 Release 的版本清单并与当前版本比较。
+#[tauri::command]
+pub async fn winplus_check_update(app: AppHandle) -> Result<crate::self_update::UpdateCheck> {
+    crate::self_update::check(&app).await
+}
+
+/// 下载并安装上一次检查到的新版本，成功后程序自动重启。
+#[tauri::command]
+pub async fn winplus_install_update(app: AppHandle) -> Result<()> {
+    crate::self_update::install(&app).await
+}

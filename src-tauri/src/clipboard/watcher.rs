@@ -271,6 +271,22 @@ impl ClipboardHandler for ClipboardChangeHandler {
             return;
         }
 
+        // 来自远程电脑的内容（远程桌面 / 远程控制 / 虚拟机，主控或被控都算）：
+        // 不读取、不入库、不写历史。每种来源本次运行只记一行日志，日志里不含内容。
+        if let Some(process) = source::remote_origin() {
+            static LOGGED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+                std::sync::OnceLock::new();
+            let first = LOGGED
+                .get_or_init(Default::default)
+                .lock()
+                .map(|mut seen| seen.insert(process.clone()))
+                .unwrap_or(false);
+            if first {
+                log::info!("clipboard watcher: skipping remote clipboard content from {process}");
+            }
+            return;
+        }
+
         // **先**抓前台应用：等异步入库再问，前台早就切回我们自己了。
         // 自身写回的事件会在下方 guard 处被丢弃，但 detect 仍会无害地返回我们自己的 bundle id——
         // 顺序换不得：guard 判定依赖 content_hash，必须先把 payload 读出来才能判，

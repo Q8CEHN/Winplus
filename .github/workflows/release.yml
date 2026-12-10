@@ -1,273 +1,108 @@
-name: Release CI
+# Winplus 自动发布：推到 main 后，若 package.json 里的版本号还没有对应的 Release，
+# 就在 Windows 上编译并发布 Winplus.exe + latest.json（设置页「检查更新」读取它）。
+# 只用 GitHub 自带的 GITHUB_TOKEN，不需要任何额外密钥。
+name: Release
 
 "on":
   push:
-    tags:
-      - "v*"
+    branches:
+      - main
   workflow_dispatch:
-    inputs:
-      tag_name:
-        description: "Release tag to build, for example v0.6.0-beta.4"
-        required: true
-        type: string
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}
+  group: winplus-release
   cancel-in-progress: false
 
 jobs:
-  release-metadata:
-    name: Prepare Release
-    runs-on: ubuntu-latest
-    outputs:
-      prerelease: ${{ steps.release.outputs.prerelease }}
-      release_id: ${{ steps.release.outputs.release_id }}
-      tag_name: ${{ steps.release.outputs.tag_name }}
+  release:
+    name: Build and publish
+    runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      - name: Create draft release from changelogs
-        id: release
+      - name: Read version
+        id: meta
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-          INPUT_TAG_NAME: ${{ inputs.tag_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-
-          tag_name="${GITHUB_REF_NAME}"
-          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            tag_name="${INPUT_TAG_NAME}"
-          fi
-
-          if [[ ! "${tag_name}" =~ ^v[0-9]+ ]]; then
-            echo "::error::Release tag must start with v followed by a version, got '${tag_name}'."
-            exit 1
-          fi
-
-          git fetch --force --tags
-          if ! git rev-parse --verify --quiet "refs/tags/${tag_name}" >/dev/null; then
-            echo "::error::Tag '${tag_name}' does not exist."
-            exit 1
-          fi
-
-          git checkout --detach "refs/tags/${tag_name}"
-
-          if [[ ! -f CHANGELOG.md ]]; then
-            echo "::error::CHANGELOG.md is required. Run release-it before pushing the release tag."
-            exit 1
-          fi
-          if [[ ! -f CHANGELOG.zh-CN.md ]]; then
-            echo "::error::CHANGELOG.zh-CN.md is required. Run release-it before pushing the release tag."
-            exit 1
-          fi
-
-          version="${tag_name#v}"
-          extract_changelog_section() {
-            local file="$1"
-            local output="$2"
-
-            awk -v version="${version}" '
-            function is_target_heading(line) {
-              return line ~ "^##[[:space:]]+\\[?" version "\\]?"
-            }
-
-            /^##[[:space:]]+/ {
-              if (capture) {
-                exit
-              }
-
-              if (is_target_heading($0)) {
-                capture = 1
-                next
-              }
-            }
-
-            capture {
-              print
-            }
-            ' "${file}" | sed '/./,$!d' > "${output}"
-          }
-
-          extract_changelog_section CHANGELOG.md release-body-en.md
-          extract_changelog_section CHANGELOG.zh-CN.md release-body-zh.md
-
-          if [[ ! -s release-body-en.md ]]; then
-            echo "::error::CHANGELOG.md does not contain a release section for ${version}."
-            exit 1
-          fi
-          if [[ ! -s release-body-zh.md ]]; then
-            echo "::error::CHANGELOG.zh-CN.md does not contain a release section for ${version}."
-            exit 1
-          fi
-
-          {
-            cat release-body-en.md
-            printf '\n\n<hr>\n\n'
-            cat release-body-zh.md
-          } > release-body.md
-
-          prerelease=false
-          if [[ "${version}" == *-* ]]; then
-            prerelease=true
-          fi
-
-          title="${tag_name}"
-          if gh release view "${tag_name}" >/dev/null 2>&1; then
-            if [[ "${prerelease}" == "true" ]]; then
-              gh release edit "${tag_name}" --draft --prerelease --title "${title}" --notes-file release-body.md
-            else
-              gh release edit "${tag_name}" --draft --title "${title}" --notes-file release-body.md
-            fi
+          version=$(node -p "require('./package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "v$version is already released; nothing to build."
           else
-            if [[ "${prerelease}" == "true" ]]; then
-              gh release create "${tag_name}" --draft --prerelease --title "${title}" --notes-file release-body.md --verify-tag
-            else
-              gh release create "${tag_name}" --draft --title "${title}" --notes-file release-body.md --verify-tag
-            fi
+            echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
-
-          release_id="$(gh release view "${tag_name}" --json databaseId --jq .databaseId)"
-
-          {
-            echo "prerelease=${prerelease}"
-            echo "release_id=${release_id}"
-            echo "tag_name=${tag_name}"
-          } >> "${GITHUB_OUTPUT}"
-
-  build-app:
-    name: Build ${{ matrix.label }}
-    needs: release-metadata
-    permissions:
-      contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - label: macOS Apple Silicon
-            os: macos-latest
-            target: aarch64-apple-darwin
-          - label: macOS Intel
-            os: macos-latest
-            target: x86_64-apple-darwin
-          - label: Windows x64
-            os: windows-latest
-            target: x86_64-pc-windows-msvc
-          - label: Windows ARM64
-            os: windows-latest
-            target: aarch64-pc-windows-msvc
-    runs-on: ${{ matrix.os }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref }}
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.96.0
-        with:
-          targets: ${{ matrix.target }}
+        if: steps.meta.outputs.exists == 'false'
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+        if: steps.meta.outputs.exists == 'false'
+        uses: pnpm/action-setup@v4
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        if: steps.meta.outputs.exists == 'false'
+        uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 22
           cache: pnpm
 
       - name: Install dependencies
+        if: steps.meta.outputs.exists == 'false'
         run: pnpm install --frozen-lockfile
 
-      - name: Generate Tauri icons
-        run: pnpm build:icon
-        env:
-          PLATFORM: ${{ matrix.os }}
-
       - name: Cache cargo
+        if: steps.meta.outputs.exists == 'false'
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
 
-      - name: Extract changelog body
-        id: changelog
+      - name: Build
+        if: steps.meta.outputs.exists == 'false'
+        run: pnpm tauri build --no-bundle
+
+      - name: Package
+        if: steps.meta.outputs.exists == 'false'
         shell: bash
-        run: |
-          set -euo pipefail
-
-          tag_name="${{ needs.release-metadata.outputs.tag_name }}"
-          version="${tag_name#v}"
-
-          extract_changelog_section() {
-            local file="$1"
-            local output="$2"
-
-            awk -v version="${version}" '
-            function is_target_heading(line) {
-              return line ~ "^##[[:space:]]+\\[?" version "\\]?"
-            }
-
-            /^##[[:space:]]+/ {
-              if (capture) {
-                exit
-              }
-
-              if (is_target_heading($0)) {
-                capture = 1
-                next
-              }
-            }
-
-            capture {
-              print
-            }
-            ' "${file}" | sed '/./,$!d' > "${output}"
-          }
-
-          extract_changelog_section CHANGELOG.md release-body-en.md
-          extract_changelog_section CHANGELOG.zh-CN.md release-body-zh.md
-
-          if [[ ! -s release-body-en.md ]]; then
-            echo "::error::CHANGELOG.md does not contain a release section for ${version}."
-            exit 1
-          fi
-          if [[ ! -s release-body-zh.md ]]; then
-            echo "::error::CHANGELOG.zh-CN.md does not contain a release section for ${version}."
-            exit 1
-          fi
-
-          {
-            cat release-body-en.md
-            printf '\n\n<hr>\n\n'
-            cat release-body-zh.md
-          } > release-body.md
-
-          delimiter="CHANGELOG_BODY_${RANDOM}_${RANDOM}"
-          {
-            echo "body<<${delimiter}"
-            cat release-body.md
-            echo "${delimiter}"
-          } >> "${GITHUB_OUTPUT}"
-
-      - name: Build and upload app
-        uses: tauri-apps/tauri-action@v1
         env:
-          CI: false
-          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-          PLATFORM: ${{ matrix.os }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          args: --target ${{ matrix.target }}
-          prerelease: ${{ needs.release-metadata.outputs.prerelease }}
-          releaseBody: ${{ steps.changelog.outputs.body }}
-          releaseId: ${{ needs.release-metadata.outputs.release_id }}
-          retryAttempts: 3
-          tagName: ${{ needs.release-metadata.outputs.tag_name }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          mkdir -p release
+          cp src-tauri/target/release/EcoPaste.exe release/Winplus.exe
+          git log -1 --pretty=%B > release/notes.md
+          node -e '
+            const fs = require("fs");
+            const crypto = require("crypto");
+            const exe = fs.readFileSync("release/Winplus.exe");
+            const v = process.env.VERSION;
+            const manifest = {
+              version: v,
+              notes: fs.readFileSync("release/notes.md", "utf8").trim(),
+              pubDate: new Date().toISOString(),
+              url: `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/v${v}/Winplus.exe`,
+              sha256: crypto.createHash("sha256").update(exe).digest("hex"),
+              size: exe.length,
+            };
+            fs.writeFileSync("release/latest.json", JSON.stringify(manifest, null, 2));
+            console.log(manifest);
+          '
+
+      - name: Publish release
+        if: steps.meta.outputs.exists == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          gh release create "v$VERSION" release/Winplus.exe release/latest.json \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Winplus $VERSION" \
+            --notes-file release/notes.md \
+            --latest

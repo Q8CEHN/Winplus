@@ -309,6 +309,33 @@ const toAppError = (error: unknown): AppError => {
   return { kind: "Unknown", message: String(error) };
 };
 
+/** Winplus 在线更新：检查结果。 */
+export interface WinplusUpdateCheck {
+  currentVersion: string;
+  latestVersion: string;
+  available: boolean;
+  notes: string | null;
+  pubDate: string | null;
+}
+
+/** 检查 GitHub 公开发布页上的最新版本（失败抛出 AppError，由调用方提示）。 */
+export const winplusCheckUpdate = async (): Promise<WinplusUpdateCheck> => {
+  try {
+    return await invoke<WinplusUpdateCheck>(TAURI_COMMAND.WINPLUS_CHECK_UPDATE);
+  } catch (error) {
+    throw toAppError(error);
+  }
+};
+
+/** 下载、校验并安装新版本；成功后程序自动重启（失败抛出 AppError）。 */
+export const winplusInstallUpdate = async (): Promise<void> => {
+  try {
+    await invoke<void>(TAURI_COMMAND.WINPLUS_INSTALL_UPDATE);
+  } catch (error) {
+    throw toAppError(error);
+  }
+};
+
 /**
  * invoke 的通用包装：失败 → log + toast + rethrow。
  * `label` 用于 toast 文案（"xxx 失败：message"）。

@@ -19,6 +19,7 @@ mod settings;
 mod shortcut;
 mod tray;
 mod update;
+pub mod self_update;
 pub mod watchdog;
 mod window;
 
@@ -179,6 +180,8 @@ pub fn run() {
             commands::is_launched_via_autostart,
             commands::get_update_status,
             commands::check_for_updates,
+            commands::winplus_check_update,
+            commands::winplus_install_update,
             commands::download_update,
             commands::install_update,
             commands::skip_update_version,
@@ -218,6 +221,7 @@ pub fn run() {
 
             handle.manage(window::lifecycle::WindowLifecycleManager::new());
             update::init(&handle);
+            self_update::init(&handle);
 
             let settings = settings::init(&handle).map_err(|err| {
                 log::error!("settings initialization failed: {err:?}");

@@ -27,6 +27,7 @@ import type { Settings } from "@/types/settings";
 import { log } from "@/utils/log";
 import BackupImportModal from "./components/BackupImportModal";
 import PreferenceSection from "./components/PreferenceSection";
+import UpdateButton from "./components/UpdateButton";
 import { preferenceTabs } from "./config/preferenceSchema";
 import {
   commitSettingChange,
@@ -364,6 +365,8 @@ const Preference: FC = () => {
             <span className="text-ant-tertiary text-xs">
               {appMetadata.version}
             </span>
+            <span className="flex-1" data-tauri-drag-region />
+            <UpdateButton />
           </div>
 
           <ScrollArea
