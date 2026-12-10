@@ -181,7 +181,11 @@ pub fn decode(data: &[u8]) -> Option<DecodedDib> {
     // 32 位 BI_RGB 的第 4 字节通常是 0（无意义），整张都为 0 时按不透明处理。
     if use_alpha && !any_alpha {
         for row in 0..rows_available {
-            let dst_row = if top_down { row } else { height as usize - 1 - row };
+            let dst_row = if top_down {
+                row
+            } else {
+                height as usize - 1 - row
+            };
             let start = dst_row * width as usize * 4;
             for px in rgba[start..start + width as usize * 4].chunks_exact_mut(4) {
                 px[3] = 255;
@@ -240,7 +244,8 @@ pub fn read_clipboard_formats() -> Vec<Vec<u8>> {
         if unsafe { IsClipboardFormatAvailable(format) }.is_err() {
             continue;
         }
-        let Ok(handle): windows::core::Result<HANDLE> = (unsafe { GetClipboardData(format) }) else {
+        let Ok(handle): windows::core::Result<HANDLE> = (unsafe { GetClipboardData(format) })
+        else {
             continue;
         };
         let global = HGLOBAL(handle.0 as *mut core::ffi::c_void);

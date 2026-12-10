@@ -152,7 +152,10 @@ fn card_position(a: &Arrangement, i: usize) -> (f64, f64) {
             let total: f64 = (0..count).map(|k| card_width(a, k)).sum::<f64>()
                 + (count as f64 - 1.0).max(0.0) * CARD_GAP;
             let before: f64 = (0..i).map(|k| card_width(a, k) + CARD_GAP).sum();
-            (a.wa_x + (a.wa_w - total) / 2.0 + before, a.wa_y + a.offset_y)
+            (
+                a.wa_x + (a.wa_w - total) / 2.0 + before,
+                a.wa_y + a.offset_y,
+            )
         }
     }
 }
@@ -349,7 +352,10 @@ pub fn apply(app: &AppHandle, cfg: &DesktopClock) {
             .skip_taskbar(true)
             .focused(false)
             .focusable(false)
-            .shadow(matches!(cfg.effect, ClockEffect::Acrylic | ClockEffect::Blur))
+            .shadow(matches!(
+                cfg.effect,
+                ClockEffect::Acrylic | ClockEffect::Blur
+            ))
             .visible(false)
             .inner_size(CARD_WIDTH, CARD_HEIGHT)
             .position(x, y);
@@ -466,8 +472,8 @@ unsafe extern "system" fn keep_bottom_proc(
     _id: usize,
     _data: usize,
 ) -> windows::Win32::Foundation::LRESULT {
-    use windows::Win32::UI::Shell::DefSubclassProc;
     use windows::Win32::Foundation::WPARAM;
+    use windows::Win32::UI::Shell::DefSubclassProc;
     use windows::Win32::UI::WindowsAndMessaging::{
         HWND_BOTTOM, SWP_NOZORDER, WINDOWPOS, WM_NCACTIVATE, WM_WINDOWPOSCHANGING,
     };
@@ -477,11 +483,12 @@ unsafe extern "system" fn keep_bottom_proc(
     }
     if msg == WM_WINDOWPOSCHANGING && lparam.0 != 0 {
         let pos = &mut *(lparam.0 as *mut WINDOWPOS);
-        pos.hwndInsertAfter = if editing() || DESKTOP_SHOWN.load(std::sync::atomic::Ordering::Relaxed) {
-            windows::Win32::UI::WindowsAndMessaging::HWND_TOPMOST
-        } else {
-            HWND_BOTTOM
-        };
+        pos.hwndInsertAfter =
+            if editing() || DESKTOP_SHOWN.load(std::sync::atomic::Ordering::Relaxed) {
+                windows::Win32::UI::WindowsAndMessaging::HWND_TOPMOST
+            } else {
+                HWND_BOTTOM
+            };
         pos.flags &= !SWP_NOZORDER;
     }
     DefSubclassProc(hwnd, msg, wparam, lparam)
@@ -495,7 +502,9 @@ fn attach_to_desktop(raw_hwnd: isize) {
     use windows::Win32::Graphics::Dwm::{
         DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SetWindowLongPtrW, GWLP_HWNDPARENT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, SetWindowLongPtrW, GWLP_HWNDPARENT,
+    };
 
     let hwnd = HWND(raw_hwnd);
     unsafe {
@@ -503,7 +512,8 @@ fn attach_to_desktop(raw_hwnd: isize) {
         if progman.0 != 0 {
             SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, progman.0);
         }
-        let _ = windows::Win32::UI::Shell::SetWindowSubclass(hwnd, Some(keep_bottom_proc), 0x57C1, 0);
+        let _ =
+            windows::Win32::UI::Shell::SetWindowSubclass(hwnd, Some(keep_bottom_proc), 0x57C1, 0);
         let corner = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -523,10 +533,9 @@ mod desktop_monitor {
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetClassNameW, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-        IsWindowVisible,
-        SetWindowPos, GWL_EXSTYLE, HWND_BOTTOM, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        EnumWindows, GetClassNameW, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId,
+        IsIconic, IsWindowVisible, SetWindowPos, GWL_EXSTYLE, HWND_BOTTOM, HWND_TOPMOST,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     };
 
     use super::{CARD_HWNDS, DESKTOP_SHOWN};
@@ -564,7 +573,12 @@ mod desktop_monitor {
             return BOOL(1);
         }
         let mut cloaked = 0u32;
-        let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut core::ffi::c_void, 4);
+        let _ = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            &mut cloaked as *mut _ as *mut core::ffi::c_void,
+            4,
+        );
         if cloaked != 0 {
             return BOOL(1);
         }
@@ -656,14 +670,17 @@ mod backdrop {
         }
         if let Ok(appdata) = std::env::var("APPDATA") {
             candidates.push(
-                std::path::Path::new(&appdata).join("Microsoft\\Windows\\Themes\\TranscodedWallpaper"),
+                std::path::Path::new(&appdata)
+                    .join("Microsoft\\Windows\\Themes\\TranscodedWallpaper"),
             );
         }
         let image = candidates.iter().find_map(|path| {
             let bytes = std::fs::read(path).ok()?;
             image::load_from_memory(&bytes).ok()
         })?;
-        let desktop = windows_registry::CURRENT_USER.open("Control Panel\\Desktop").ok();
+        let desktop = windows_registry::CURRENT_USER
+            .open("Control Panel\\Desktop")
+            .ok();
         let mut style = desktop
             .as_ref()
             .and_then(|key| key.get_string("WallpaperStyle").ok())
@@ -683,7 +700,12 @@ mod backdrop {
     }
 
     /// `rect` 为卡片在主显示器上的物理像素位置；返回 PNG data URL。
-    pub fn render(wp: &Wallpaper, screen: (u32, u32), rect: (i64, i64, u32, u32), scale: f64) -> Option<String> {
+    pub fn render(
+        wp: &Wallpaper,
+        screen: (u32, u32),
+        rect: (i64, i64, u32, u32),
+        scale: f64,
+    ) -> Option<String> {
         let (sw, sh) = (f64::from(screen.0), f64::from(screen.1));
         let (iw, ih) = (f64::from(wp.image.width()), f64::from(wp.image.height()));
         if iw < 1.0 || ih < 1.0 || rect.2 == 0 || rect.3 == 0 {
@@ -708,7 +730,10 @@ mod backdrop {
         // 多取一圈边距再模糊，避免边缘发暗。
         let margin = (24.0 * scale).round();
         let (rx, ry) = (rect.0 as f64 - margin, rect.1 as f64 - margin);
-        let (rw, rh) = (f64::from(rect.2) + margin * 2.0, f64::from(rect.3) + margin * 2.0);
+        let (rw, rh) = (
+            f64::from(rect.2) + margin * 2.0,
+            f64::from(rect.3) + margin * 2.0,
+        );
         let x0 = ((rx - off_x) / kx).clamp(0.0, iw - 1.0);
         let y0 = ((ry - off_y) / ky).clamp(0.0, ih - 1.0);
         let x1 = ((rx + rw - off_x) / kx).clamp(x0 + 1.0, iw);
@@ -723,7 +748,8 @@ mod backdrop {
         .to_image();
         let resized = imageops::resize(&crop, rw as u32, rh as u32, imageops::FilterType::Triangle);
         let blurred = imageops::fast_blur(&resized, (14.0 * scale) as f32);
-        let card = imageops::crop_imm(&blurred, margin as u32, margin as u32, rect.2, rect.3).to_image();
+        let card =
+            imageops::crop_imm(&blurred, margin as u32, margin as u32, rect.2, rect.3).to_image();
 
         let mut png = Vec::new();
         card.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)

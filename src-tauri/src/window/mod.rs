@@ -228,7 +228,9 @@ fn apply_clipboard_window_layout(app_handle: &AppHandle) -> Result<()> {
 /// 覆盖「调整大小后不关窗直接退出」这一隐藏/关闭都漏掉的场景。
 pub fn save_all_window_states(app_handle: &AppHandle) {
     for label in app_handle.webview_windows().into_keys() {
-        if label.starts_with(crate::desktop_clock::LABEL_PREFIX) || label == crate::screenshot::LABEL {
+        if label.starts_with(crate::desktop_clock::LABEL_PREFIX)
+            || label == crate::screenshot::LABEL
+        {
             continue;
         }
         if let Err(err) = state::save_window_state(app_handle, &label) {

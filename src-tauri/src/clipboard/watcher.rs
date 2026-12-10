@@ -274,8 +274,9 @@ impl ClipboardHandler for ClipboardChangeHandler {
         // 来自远程电脑的内容（远程桌面 / 远程控制 / 虚拟机，主控或被控都算）：
         // 不读取、不入库、不写历史。每种来源本次运行只记一行日志，日志里不含内容。
         if let Some(process) = source::remote_origin() {
-            static LOGGED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
-                std::sync::OnceLock::new();
+            static LOGGED: std::sync::OnceLock<
+                std::sync::Mutex<std::collections::HashSet<String>>,
+            > = std::sync::OnceLock::new();
             let first = LOGGED
                 .get_or_init(Default::default)
                 .lock()
@@ -326,7 +327,8 @@ impl ClipboardHandler for ClipboardChangeHandler {
 
         // 同步读取 + 转换（含图片落盘）：拿到 content_hash 才能判定是否为自身写回。
         let payload = match read_with_retry(&CLIPBOARD_READ_RETRY_DELAYS, || {
-            self.reader.read_with_capture(&crate::settings::Capture::winv_policy())
+            self.reader
+                .read_with_capture(&crate::settings::Capture::winv_policy())
         }) {
             Ok(Some(payload)) => payload,
             Ok(None) => return,

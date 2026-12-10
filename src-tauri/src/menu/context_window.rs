@@ -99,7 +99,7 @@ fn build_menu_window(
     }
 
     WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
-    .data_directory(crate::core::paths::webview_data_dir())
+        .data_directory(crate::core::paths::webview_data_dir())
         .inner_size(width as f64, height as f64)
         .decorations(false)
         .transparent(true)

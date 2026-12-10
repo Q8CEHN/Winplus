@@ -10,7 +10,9 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request, Response};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder,
+};
 
 pub const LABEL: &str = "screenshot";
 
@@ -56,20 +58,24 @@ pub fn prewarm(app: &AppHandle) {
 }
 
 fn build_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
-    WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html/#/screenshot".into()))
-        .data_directory(crate::core::paths::webview_data_dir())
-        .title("Winplus 截图")
-        .decorations(false)
-        .resizable(false)
-        .maximizable(false)
-        .minimizable(false)
-        .skip_taskbar(true)
-        .always_on_top(true)
-        .shadow(false)
-        .visible(false)
-        .focused(false)
-        .transparent(true)
-        .build()
+    WebviewWindowBuilder::new(
+        app,
+        LABEL,
+        WebviewUrl::App("index.html/#/screenshot".into()),
+    )
+    .data_directory(crate::core::paths::webview_data_dir())
+    .title("Winplus 截图")
+    .decorations(false)
+    .resizable(false)
+    .maximizable(false)
+    .minimizable(false)
+    .skip_taskbar(true)
+    .always_on_top(true)
+    .shadow(false)
+    .visible(false)
+    .focused(false)
+    .transparent(true)
+    .build()
 }
 
 /// 快捷键入口。
@@ -98,7 +104,10 @@ pub fn start(app: &AppHandle) {
     );
     let (ox, oy) = capture.origin;
     let (w, h) = (capture.info.width, capture.info.height);
-    *app.state::<ScreenshotState>().0.lock().expect("screenshot state") = Some(capture);
+    *app.state::<ScreenshotState>()
+        .0
+        .lock()
+        .expect("screenshot state") = Some(capture);
 
     // 预建窗口已在：挪到目标显示器并通知页面载入新画面；不在（预建失败）就现建，页面加载后自己来取。
     if let Some(window) = app.get_webview_window(LABEL) {
@@ -137,7 +146,10 @@ fn close(app: &AppHandle) {
 pub fn screenshot_info(app: AppHandle) -> Result<CaptureInfo, String> {
     let state = app.state::<ScreenshotState>();
     let guard = state.0.lock().expect("screenshot state");
-    guard.as_ref().map(|c| c.info.clone()).ok_or_else(|| "no capture".to_string())
+    guard
+        .as_ref()
+        .map(|c| c.info.clone())
+        .ok_or_else(|| "no capture".to_string())
 }
 
 /// 原始 RGBA 像素（二进制返回，避免编码开销）。
@@ -147,7 +159,10 @@ pub fn screenshot_pixels(app: AppHandle) -> Result<Response, String> {
     let mut guard = state.0.lock().expect("screenshot state");
     let capture = guard.as_mut().ok_or_else(|| "no capture".to_string())?;
     if let Some(t0) = STARTED_AT.lock().ok().and_then(|s| *s) {
-        log::info!("screenshot: pixels requested {} ms after hotkey", t0.elapsed().as_millis());
+        log::info!(
+            "screenshot: pixels requested {} ms after hotkey",
+            t0.elapsed().as_millis()
+        );
     }
     Ok(Response::new(std::mem::take(&mut capture.rgba)))
 }
@@ -156,7 +171,10 @@ pub fn screenshot_pixels(app: AppHandle) -> Result<Response, String> {
 #[tauri::command]
 pub fn screenshot_show(app: AppHandle) {
     if let Some(t0) = STARTED_AT.lock().ok().and_then(|s| *s) {
-        log::info!("screenshot: shown {} ms after hotkey", t0.elapsed().as_millis());
+        log::info!(
+            "screenshot: shown {} ms after hotkey",
+            t0.elapsed().as_millis()
+        );
     }
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.show();
@@ -189,7 +207,9 @@ pub fn screenshot_finish(app: AppHandle, request: Request<'_>) -> Result<(), Str
     if save {
         let dir = screenshots_dir();
         let name = format!("截图_{}.png", chrono::Local::now().format("%Y%m%d_%H%M%S"));
-        if let Err(err) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(&name), &png)) {
+        if let Err(err) =
+            std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(&name), &png))
+        {
             log::warn!("screenshot: save {name} failed: {err}");
         }
     }
@@ -216,14 +236,17 @@ fn capture_monitor_under_cursor() -> Option<Capture> {
 #[cfg(target_os = "windows")]
 fn capture_monitor_under_cursor() -> Option<Capture> {
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
-    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
+    use windows::Win32::Graphics::Dwm::{
+        DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+    };
     use windows::Win32::Graphics::Gdi::{
-        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
-        GetMonitorInfoW, MonitorFromPoint, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-        DIB_RGB_COLORS, MONITORINFO, MONITOR_DEFAULTTONEAREST, SRCCOPY,
+        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
+        GetDIBits, GetMonitorInfoW, MonitorFromPoint, ReleaseDC, SelectObject, BITMAPINFO,
+        BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, MONITORINFO, MONITOR_DEFAULTTONEAREST, SRCCOPY,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetCursorPos, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+        EnumWindows, GetCursorPos, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+        IsWindowVisible,
     };
 
     unsafe {

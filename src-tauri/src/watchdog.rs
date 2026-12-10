@@ -96,7 +96,10 @@ fn is_already_running() -> bool {
 pub fn cleanup_legacy() {
     #[cfg(target_os = "windows")]
     {
-        let marker = crate::core::paths::portable_root().join("data").join("state").join("legacy-cleaned");
+        let marker = crate::core::paths::portable_root()
+            .join("data")
+            .join("state")
+            .join("legacy-cleaned");
         if marker.exists() {
             return;
         }
@@ -122,7 +125,11 @@ pub fn cleanup_legacy() {
 pub fn sync(enabled: bool) {
     #[cfg(target_os = "windows")]
     {
-        let result = if enabled { create_task() } else { delete_task() };
+        let result = if enabled {
+            create_task()
+        } else {
+            delete_task()
+        };
         if let Err(err) = result {
             log::warn!("watchdog: sync(enabled={enabled}) failed: {err}");
         }

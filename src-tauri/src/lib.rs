@@ -6,7 +6,6 @@ mod commands;
 mod core;
 mod db;
 mod desktop_clock;
-pub mod screenshot;
 mod drag_out;
 mod i18n;
 #[cfg(target_os = "windows")]
@@ -15,11 +14,12 @@ mod keystroke;
 mod menu;
 #[cfg(target_os = "windows")]
 mod mouse;
+pub mod screenshot;
+pub mod self_update;
 mod settings;
 mod shortcut;
 mod tray;
 mod update;
-pub mod self_update;
 pub mod watchdog;
 mod window;
 
@@ -80,8 +80,6 @@ pub fn run() {
 
     #[cfg(target_os = "macos")]
     let builder = builder.plugin(tauri_plugin_macos_permissions::init());
-
-
 
     builder
         .plugin(tauri_plugin_opener::init())
@@ -191,131 +189,142 @@ pub fn run() {
             menu::clipboard_item::handle_menu_event(app, event.id().as_ref());
         })
         .setup(move |app| {
-            let handle = app.handle().clone();
+            // 包一层：启动失败时若刚自更新过，就退回旧版本（见 self_update）。
+            let result = (|| -> std::result::Result<(), Box<dyn std::error::Error>> {
+                let handle = app.handle().clone();
 
-            // WinV-plus：主剪贴板窗口不再由配置自动创建，改为在这里创建，
-            // 以便把 WebView2 缓存放进便携目录（<exe>\data\webview）。
-            if let Some(cfg) = app
-                .config()
-                .app
-                .windows
-                .iter()
-                .find(|w| w.label == window::CLIPBOARD_WINDOW_LABEL)
-                .cloned()
-            {
-                tauri::WebviewWindowBuilder::from_config(&handle, &cfg)?
-                    .data_directory(core::paths::webview_data_dir())
-                    .build()?;
-            }
-
-            // macOS：plugin 必须在 to_panel 前注册。
-            #[cfg(target_os = "macos")]
-            window::macos::register_plugin(&handle);
-
-            let window_state_store = window::WindowStateStore::new(&handle).map_err(|err| {
-                log::error!("window state store initialization failed: {err:?}");
-                err
-            })?;
-            handle.manage(window_state_store);
-            handle.manage(screenshot::ScreenshotState::default());
-
-            handle.manage(window::lifecycle::WindowLifecycleManager::new());
-            update::init(&handle);
-            self_update::init(&handle);
-
-            let settings = settings::init(&handle).map_err(|err| {
-                log::error!("settings initialization failed: {err:?}");
-                err
-            })?;
-            let settings = enable_search_focus_once(&handle, settings);
-
-            // 安全：界面只允许通过 asset 协议读取程序自己的资源目录（图片、应用图标），
-            // 不再放开整台电脑（配置里的静态范围已清空）。
-            match core::paths::resources_dir(&handle) {
-                Ok(dir) => {
-                    if let Err(err) = handle.asset_protocol_scope().allow_directory(&dir, true) {
-                        log::warn!("asset scope allow failed: {err}");
-                    }
+                // WinV-plus：主剪贴板窗口不再由配置自动创建，改为在这里创建，
+                // 以便把 WebView2 缓存放进便携目录（<exe>\data\webview）。
+                if let Some(cfg) = app
+                    .config()
+                    .app
+                    .windows
+                    .iter()
+                    .find(|w| w.label == window::CLIPBOARD_WINDOW_LABEL)
+                    .cloned()
+                {
+                    tauri::WebviewWindowBuilder::from_config(&handle, &cfg)?
+                        .data_directory(core::paths::webview_data_dir())
+                        .build()?;
                 }
-                Err(err) => log::warn!("asset scope: resources dir unavailable: {err}"),
-            }
 
-            let handle_db = handle.clone();
-            tauri::async_runtime::block_on(async move {
-                let pool = db::init(&handle_db).await.map_err(|err| {
-                    log::error!("database initialization failed: {err:?}");
+                // macOS：plugin 必须在 to_panel 前注册。
+                #[cfg(target_os = "macos")]
+                window::macos::register_plugin(&handle);
+
+                let window_state_store = window::WindowStateStore::new(&handle).map_err(|err| {
+                    log::error!("window state store initialization failed: {err:?}");
                     err
                 })?;
-                handle_db.manage(db::DatabaseState::new(pool));
-                clipboard::init(&handle_db)?;
-                Ok::<_, anyhow::Error>(())
-            })?;
+                handle.manage(window_state_store);
+                handle.manage(screenshot::ScreenshotState::default());
 
-            shortcut::init(&handle, &settings.shortcuts).map_err(|err| {
-                log::error!("global shortcut initialization failed: {err:?}");
-                err
-            })?;
+                handle.manage(window::lifecycle::WindowLifecycleManager::new());
+                update::init(&handle);
+                self_update::init(&handle);
 
-            if !watchdog::launched_by_watchdog() {
-                watchdog::clear_user_exit();
-            }
-            watchdog::cleanup_legacy();
+                let settings = settings::init(&handle).map_err(|err| {
+                    log::error!("settings initialization failed: {err:?}");
+                    err
+                })?;
+                let settings = enable_search_focus_once(&handle, settings);
 
-            autostart::init(&handle).map_err(|err| {
-                log::error!("autostart initialization failed: {err:?}");
-                err
-            })?;
-            if let Err(err) = autostart::sync_enabled(&handle, settings.general.auto_start) {
-                log::warn!("autostart setting sync failed: {err}");
-            }
-
-            if let Err(err) = tray::init(&handle, &settings) {
-                log::error!("tray initialization failed: {err:?}");
-            }
-
-            // WinV-plus：桌面城市时钟卡片。
-            desktop_clock::apply(&handle, &settings.desktop_clock);
-            screenshot::prewarm(&handle);
-
-            // 平台剪贴板窗口初始化：macOS 转 NSPanel
-            #[cfg(target_os = "macos")]
-            if let Err(err) = window::macos::setup_clipboard_panel(&handle) {
-                log::error!("setup clipboard NSPanel failed: {err:?}");
-            }
-
-            menu::clipboard_item::init(&handle);
-
-            #[cfg(target_os = "windows")]
-            menu::context_window::init(&handle);
-
-            clipboard::history_log::prune_now(&settings.clipboard.history.retention);
-
-            if !settings.onboarding.completed {
-                if let Err(err) = window::open_onboarding(&handle) {
-                    log::error!("open onboarding window failed: {err:?}");
+                // 安全：界面只允许通过 asset 协议读取程序自己的资源目录（图片、应用图标），
+                // 不再放开整台电脑（配置里的静态范围已清空）。
+                match core::paths::resources_dir(&handle) {
+                    Ok(dir) => {
+                        if let Err(err) = handle.asset_protocol_scope().allow_directory(&dir, true)
+                        {
+                            log::warn!("asset scope allow failed: {err}");
+                        }
+                    }
+                    Err(err) => log::warn!("asset scope: resources dir unavailable: {err}"),
                 }
-            } else if !autostart::launched_via_autostart() {
-                if let Err(err) = window::show_window(&handle, window::PREFERENCE_WINDOW_LABEL) {
-                    log::error!("show preference window failed: {err:?}");
-                }
-            }
 
-            // Windows 冷启动文件关联：第一个实例从自身启动参数里取 `.ecopastebak` 路径。
-            // 已运行时双击由 `single_instance` 回调处理；此处覆盖应用未启动时双击的冷启动场景，
-            // 否则路径会被丢弃——程序被唤起但偏好窗口不弹。macOS 走 `RunEvent::Opened`，不经此路。
-            #[cfg(target_os = "windows")]
-            if let Some(path) = backup::backup_path_from_args(&std::env::args().collect::<Vec<_>>())
-            {
-                if let Err(err) = backup::emit_received_backup(
-                    &handle,
-                    path,
-                    backup::BackupReceiveSource::OpenFile,
-                ) {
-                    log::error!("receive backup from launch args failed: {err:?}");
-                }
-            }
+                let handle_db = handle.clone();
+                tauri::async_runtime::block_on(async move {
+                    let pool = db::init(&handle_db).await.map_err(|err| {
+                        log::error!("database initialization failed: {err:?}");
+                        err
+                    })?;
+                    handle_db.manage(db::DatabaseState::new(pool));
+                    clipboard::init(&handle_db)?;
+                    Ok::<_, anyhow::Error>(())
+                })?;
 
-            Ok(())
+                shortcut::init(&handle, &settings.shortcuts).map_err(|err| {
+                    log::error!("global shortcut initialization failed: {err:?}");
+                    err
+                })?;
+
+                if !watchdog::launched_by_watchdog() {
+                    watchdog::clear_user_exit();
+                }
+                watchdog::cleanup_legacy();
+
+                autostart::init(&handle).map_err(|err| {
+                    log::error!("autostart initialization failed: {err:?}");
+                    err
+                })?;
+                if let Err(err) = autostart::sync_enabled(&handle, settings.general.auto_start) {
+                    log::warn!("autostart setting sync failed: {err}");
+                }
+
+                if let Err(err) = tray::init(&handle, &settings) {
+                    log::error!("tray initialization failed: {err:?}");
+                }
+
+                // WinV-plus：桌面城市时钟卡片。
+                desktop_clock::apply(&handle, &settings.desktop_clock);
+                screenshot::prewarm(&handle);
+
+                // 平台剪贴板窗口初始化：macOS 转 NSPanel
+                #[cfg(target_os = "macos")]
+                if let Err(err) = window::macos::setup_clipboard_panel(&handle) {
+                    log::error!("setup clipboard NSPanel failed: {err:?}");
+                }
+
+                menu::clipboard_item::init(&handle);
+
+                #[cfg(target_os = "windows")]
+                menu::context_window::init(&handle);
+
+                clipboard::history_log::prune_now(&settings.clipboard.history.retention);
+
+                if !settings.onboarding.completed {
+                    if let Err(err) = window::open_onboarding(&handle) {
+                        log::error!("open onboarding window failed: {err:?}");
+                    }
+                } else if !autostart::launched_via_autostart() {
+                    if let Err(err) = window::show_window(&handle, window::PREFERENCE_WINDOW_LABEL)
+                    {
+                        log::error!("show preference window failed: {err:?}");
+                    }
+                }
+
+                // Windows 冷启动文件关联：第一个实例从自身启动参数里取 `.ecopastebak` 路径。
+                // 已运行时双击由 `single_instance` 回调处理；此处覆盖应用未启动时双击的冷启动场景，
+                // 否则路径会被丢弃——程序被唤起但偏好窗口不弹。macOS 走 `RunEvent::Opened`，不经此路。
+                #[cfg(target_os = "windows")]
+                if let Some(path) =
+                    backup::backup_path_from_args(&std::env::args().collect::<Vec<_>>())
+                {
+                    if let Err(err) = backup::emit_received_backup(
+                        &handle,
+                        path,
+                        backup::BackupReceiveSource::OpenFile,
+                    ) {
+                        log::error!("receive backup from launch args failed: {err:?}");
+                    }
+                }
+
+                Ok(())
+            })();
+            match &result {
+                Ok(()) => self_update::confirm_started(),
+                Err(error) => self_update::rollback_after_failed_start(&error.to_string()),
+            }
+            result
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -392,7 +401,10 @@ fn show_default_foreground_window(app_handle: &tauri::AppHandle) -> core::Result
 
 /// 一次性把「打开剪贴板时聚焦搜索框」打开（旧版本默认关闭并写进了设置文件）。
 /// 之后用户在设置里关掉也不会再被改回来。
-fn enable_search_focus_once(handle: &tauri::AppHandle, current: settings::Settings) -> settings::Settings {
+fn enable_search_focus_once(
+    handle: &tauri::AppHandle,
+    current: settings::Settings,
+) -> settings::Settings {
     let marker = core::paths::portable_root()
         .join("data")
         .join("state")

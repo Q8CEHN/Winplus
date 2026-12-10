@@ -5,7 +5,8 @@
 //! 2. 版本比当前新时，下载 `Winplus.exe` 到程序目录的 `Winplus.new.exe`，校验大小 + SHA-256 + PE 头；
 //! 3. 把正在运行的 exe 改名为 `Winplus.old.exe`（Windows 允许给运行中的 exe 改名），新文件放到原位置；
 //! 4. 用 `--wait-pid <旧进程>` 启动新 exe 后退出；新进程等旧进程完全退出后再初始化（避开单实例拦截），
-//!    启动后删除 `Winplus.old.exe`。任何一步失败都把文件改回去，旧版本继续可用。
+//!    启动成功后才删除 `Winplus.old.exe`。任何一步失败都把文件改回去，旧版本继续可用；
+//!    新版本如果启动失败（例如数据库打不开），也会自动换回旧版本并重新打开。
 //!
 //! 网络请求走系统 WinHTTP（系统证书 + 系统代理），不引入额外 HTTP/TLS 依赖。
 
@@ -64,7 +65,53 @@ fn err(message: impl Into<String>) -> AppError {
 
 pub fn init(app: &AppHandle) {
     app.manage(SelfUpdateState::default());
+}
+
+fn launched_by_update() -> bool {
+    std::env::args().any(|a| a == "--wait-pid")
+}
+
+/// 启动流程全部成功后调用：删掉更新留下的旧版本文件。
+pub fn confirm_started() {
     cleanup_previous_version();
+}
+
+/// 启动失败时调用：如果这次是更新后第一次启动、旧版本还在，就换回旧版本并重新打开它。
+pub fn rollback_after_failed_start(reason: &str) {
+    if !launched_by_update() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(dir) = exe.parent().map(|d| d.to_path_buf()) else {
+        return;
+    };
+    let old_path = dir.join("Winplus.old.exe");
+    let new_path = dir.join("Winplus.new.exe");
+    if !old_path.exists() {
+        return;
+    }
+    log::error!("self update: new version failed to start ({reason}); rolling back");
+    let _ = std::fs::remove_file(&new_path);
+    if let Err(e) = std::fs::rename(&exe, &new_path) {
+        log::error!("self update: rollback failed, cannot move new version aside: {e}");
+        return;
+    }
+    if let Err(e) = std::fs::rename(&old_path, &exe) {
+        log::error!("self update: rollback failed, cannot restore old version: {e}");
+        let _ = std::fs::rename(&new_path, &exe);
+        return;
+    }
+    match std::process::Command::new(&exe)
+        .arg("--wait-pid")
+        .arg(std::process::id().to_string())
+        .current_dir(&dir)
+        .spawn()
+    {
+        Ok(_) => log::warn!("self update: previous version restored and restarted"),
+        Err(e) => log::error!("self update: previous version restored but not started: {e}"),
+    }
 }
 
 /// 检查更新：拉取清单并与当前版本比较；有新版本时记下清单供 `install` 使用。
@@ -76,8 +123,8 @@ pub async fn check(app: &AppHandle) -> Result<UpdateCheck> {
 
     let latest = semver::Version::parse(manifest.version.trim_start_matches('v'))
         .map_err(|_| err(format!("版本号格式不对：{}", manifest.version)))?;
-    let current_semver = semver::Version::parse(&current.to_string())
-        .map_err(|_| err("当前版本号无法识别"))?;
+    let current_semver =
+        semver::Version::parse(&current.to_string()).map_err(|_| err("当前版本号无法识别"))?;
     let available = latest > current_semver;
 
     let result = UpdateCheck {
@@ -273,7 +320,9 @@ mod platform {
     use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
     use windows::Win32::Networking::WinHttp::*;
-    use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+    use windows::Win32::System::Threading::{
+        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+    };
 
     struct Handle(*mut core::ffi::c_void);
     impl Drop for Handle {
